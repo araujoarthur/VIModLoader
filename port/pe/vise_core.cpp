@@ -397,6 +397,10 @@ void run() {
                 if (s.owner == &p) s.use == Use::Hook ? unhook(&s) : void(s.use = Use::None);
     }
     const auto luau_ui = luau_export<MsFn<vise_status_t, int>>("vise_luau_dispatch_ui");
+    if (const auto bridge = luau_export<vise_luau_set_gameui_bridge_fn>("vise_luau_set_gameui_bridge")) {
+        const vise_status_t result = bridge(vise_gameui_table());
+        logf("[vise] GameUI (perfil VFS independiente): %s", vise_status_name(result));
+    }
     if (const auto bridge = luau_export<MsFn<vise_status_t, const void*>>("vise_luau_set_ui_bridge")) bridge(vise_luau_bridge());
     if (const auto bridge = luau_export<MsFn<vise_status_t, const void*>>("vise_luau_set_anim_pose_bridge")) bridge(vise_pose_table());
     if (const auto watch = luau_export<MsFn<vise_status_t, vise_str_view_t>>("vise_luau_watch_directory")) {
@@ -436,7 +440,7 @@ const Row kCoreRows[] = {
     VP_ROW_AS("vise_core_game_input_fallback_mode", core_pad_fallback), VP_ROW_AS("vise_core_note_game_input_fallback_suppressed", core_nothing),
     VP_ROW_AS("vise_core_set_input_capture", core_nothing), VP_ROW_AS("vise_core_set_game_image", core_nothing), VP_ROW_AS("vise_core_notify_phase2_v1", core_no_startup),
     VP_ROW_AS("vise_core_get_native_tracer_bridge", core_no_table),
-    VP_ROW_AS("vise_core_get_reloadable_plugin_count", core_no_reloadable), VP_ROW_AS("vise_core_get_gameui_api", core_no_table),
+    VP_ROW_AS("vise_core_get_reloadable_plugin_count", core_no_reloadable), VP_ROW_AS("vise_core_get_gameui_api", vise_gameui_copy),
     VP_ROW_AS("vise_core_get_ui_bridge", core_no_table), VP_ROW_AS("vise_core_get_weapon_tuning_api_v1", core_no_table),
     VP_ROW_AS("vise_core_get_vehicle_durability_api_v1", core_no_table), VP_ROW_AS("vise_core_get_timecycle_api_v1", core_no_table),
     VP_ROW_AS("vise_core_get_story_script_api_v1", core_no_table), VP_ROW_AS("vise_core_get_modshop_api_v1", core_no_table),

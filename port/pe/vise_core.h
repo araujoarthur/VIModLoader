@@ -20,6 +20,8 @@ bool vise_own_call(uint64_t id, vise_native_ctx_v1* c, vise_status_t* out);
 extern const ViseOwn kPoseOwn[];
 extern const int kPoseOwnCount;
 const vise_anim_pose_api_v1* vise_pose_table();
+const vise_gameui_api_v1* vise_gameui_table();
+int vise_gameui_copy(void* dst, uint32_t capacity);
 
 const vise_draw_api_v1* vise_draw_begin();
 const vise_luau_ui_bridge_v1* vise_luau_bridge();

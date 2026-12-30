@@ -1,6 +1,8 @@
 #include <string.h>
 
 #include "../../host/core/pose.h"
+#include "../../host/core/money.h"
+#include "../../host/core/game_hash.h"
 #include "host_api.h"
 #include "vise_core.h"
 #include "thread.h"
@@ -153,6 +155,70 @@ vise_status_t no_subtitle(vise_native_ctx_v1* c) {
     return answer_with(c, clear(which ? which : g_subtitle) != 0);
 }
 
+// VISE reports the amount booked for bank transactions, but a new balance
+// for _ADD_CASH. Use the inventory service for both. Its count can lag a
+// successful debit, so do not spend the same funds twice while it settles.
+constexpr int64_t kMaxBalance = 999999999;
+struct Booking { bool pending; uint32_t when; int64_t expected; };
+Booking g_debit;
+
+int64_t balance(Account a) {
+    int64_t n = 0;
+    return money_balance(a, &n) == MoneyResult::Ok && n >= 0 && n <= kMaxBalance ? n : -1;
+}
+int64_t spend(Account a, int64_t amount, int64_t have) {
+    if (have < 0) return -1;
+    if (amount > have) return 0;
+    if (a == Account::BuckMe && g_debit.pending) {
+        if (host_ms() - g_debit.when < 2000 && have > g_debit.expected) return -1;
+        g_debit.pending = false;
+    }
+    const MoneyResult result = money_take(a, amount);
+    if (result == MoneyResult::NotEnough) return 0;
+    if (result != MoneyResult::Ok) return -1;
+    if (a == Account::BuckMe) g_debit = {true, host_ms(), have - amount};
+    return amount;
+}
+int64_t room(Account a, int64_t amount) {
+    int64_t fits = 0;
+    const MoneyResult result = money_room(a, amount, &fits);
+    if (result == MoneyResult::Full) return 0;
+    return result == MoneyResult::Ok && fits >= 0 ? (fits < amount ? fits : amount) : -1;
+}
+int64_t deposit(Account a, int64_t amount, int64_t have) {
+    if (have < 0) return -1;
+    if (amount > kMaxBalance - have) amount = kMaxBalance - have;
+    if (!amount) return 0;
+    const int64_t fits = room(a, amount);
+    if (fits <= 0) return fits;
+    int64_t given = 0;
+    const MoneyResult result = money_give(a, fits, &given);
+    if (result == MoneyResult::Full) return 0;
+    return result == MoneyResult::Ok ? given : -1;
+}
+vise_status_t cash(vise_native_ctx_v1* c) {
+    if (c->arg_count != 2) return VISE_ERR_INVALID_ARG;
+    const uint32_t bucket = cell<uint32_t>(c, 0);
+    if (bucket != kHashWallet && bucket != kHashBuckMe) return answer_with(c, -1);
+    const Account a = bucket == kHashWallet ? Account::Cash : Account::BuckMe;
+    const int64_t delta = cell<int64_t>(c, 1), have = balance(a);
+    if (!delta || have < 0) return answer_with(c, have);
+    if (delta < -kMaxBalance || delta > kMaxBalance) return answer_with(c, -1);
+    const int64_t moved = delta < 0 ? spend(a, -delta, have) : deposit(a, delta, have);
+    return answer_with(c, moved < 0 ? -1 : have + (delta < 0 ? -moved : moved));
+}
+template<bool Credit> vise_status_t bank(vise_native_ctx_v1* c) {
+    if (c->arg_count != 1) return VISE_ERR_INVALID_ARG;
+    const int64_t n = cell<int64_t>(c, 0);
+    if (n < 1 || n > kMaxBalance) return answer_with(c, -1);
+    const auto a = Account::BuckMe;
+    return answer_with(c, Credit ? deposit(a, n, balance(a)) : spend(a, n, balance(a)));
+}
+vise_status_t bank_room(vise_native_ctx_v1* c) {
+    if (c->arg_count) return VISE_ERR_INVALID_ARG;
+    const int64_t have = balance(Account::BuckMe);
+    return answer_with(c, have < 0 ? -1 : have == kMaxBalance ? 0 : room(Account::BuckMe, kMaxBalance - have));
+}
 constexpr uint64_t tag(const char (&s)[9]) {
     uint64_t v = 0;
     for (int i = 0; i < 8; i++) v = v << 8 | static_cast<uint8_t>(s[i]);
@@ -160,6 +226,10 @@ constexpr uint64_t tag(const char (&s)[9]) {
 }
 struct Own { uint64_t id; const char* name; vise_status_t (*fn)(vise_native_ctx_v1*); const char* needs; };
 const Own kOwn[] = {
+    {tag("VISECAS1"), "_ADD_CASH", cash, nullptr},
+    {tag("VISEBKDB"), "_BANK_DEBIT", bank<false>, nullptr},
+    {tag("VISEBKCR"), "_BANK_CREDIT", bank<true>, nullptr},
+    {tag("VISEBKRM"), "_BANK_ROOM", bank_room, nullptr},
     {tag("VISEPED1"), "_CREATE_PED", create<Want::Ped, false>, nullptr},
     {tag("VISEPED2"), "_CREATE_PED_POLL", created, nullptr},
     {tag("VISECRV1"), "_CREATE_VEHICLE", create<Want::Vehicle, false>, nullptr},
